@@ -107,6 +107,23 @@ fi
 exit 1
 EOF
 
+cat > "${MOCK_BIN}/fsck.ext4" <<'EOF'
+#!/bin/bash
+printf 'fsck.ext4 %s\n' "$*" >> "${MOCK_LOG_FILE}"
+exit "${MOCK_FSCK_RC:-0}"
+EOF
+
+cat > "${MOCK_BIN}/setpriv" <<'EOF'
+#!/bin/bash
+printf 'setpriv %s\n' "$*" >> "${MOCK_LOG_FILE}"
+exit "${MOCK_SETPRIV_RC:-0}"
+EOF
+
+cat > "${MOCK_BIN}/chmod" <<'EOF'
+#!/bin/bash
+printf 'chmod %s\n' "$*" >> "${MOCK_LOG_FILE}"
+exit 0
+EOF
 chmod +x "${MOCK_BIN}/"*
 
 PASS=0
@@ -278,6 +295,26 @@ else
     assert_contains "chowns SteamLibrary to 1000:1000" "chown 1000:1000 ${MNT_NTFS}/SteamLibrary" "${LAST_LOG}"
     assert_contains "logs Steam URL attempt for SteamLibrary" "steam://addlibraryfolder/${MNT_NTFS}/SteamLibrary" "${LAST_OUT}"
 fi
+
+echo "=== ext4 fsck & root permissions ==="
+MNT_EXT4_PERM="${RUN_MEDIA}/deck/Ext4Perm"
+mkdir -p "${MNT_EXT4_PERM}"
+MOCK_PGREP_RC="1" MOCK_FS_TYPE="ext4" MOCK_FSCK_RC="1" MOCK_SETPRIV_RC="1" MOCK_MOUNT_POINT="${MNT_EXT4_PERM}" \
+    run_case add nvme1n1p4
+assert_eq "mounts ext4 rw when fsck corrects errors (rc=1)" "0" "${LAST_RC}"
+assert_contains "runs fsck.ext4 -y" "fsck.ext4 -y /dev/nvme1n1p4" "${LAST_LOG}"
+assert_contains "mounts with noatime,rw" "options s noatime,rw" "${LAST_LOG}"
+assert_contains "chmod 777 applied when root not writable by deck" "chmod 777 ${MNT_EXT4_PERM}" "${LAST_LOG}"
+
+MNT_EXT4_RO="${RUN_MEDIA}/deck/Ext4ReadOnly"
+mkdir -p "${MNT_EXT4_RO}"
+MOCK_PGREP_RC="1" MOCK_FS_TYPE="ext4" MOCK_FSCK_RC="4" MOCK_SETPRIV_RC="1" MOCK_MOUNT_POINT="${MNT_EXT4_RO}" \
+    run_case add nvme1n1p5
+assert_eq "falls back to ro mount when fsck fails (rc=4)" "0" "${LAST_RC}"
+assert_contains "reports FSCK_ERROR (1) to Steam" "steam://system/devicemountresult/nvme1n1p5/1" "${LAST_OUT}"
+assert_contains "mounts with noatime,ro on fsck failure" "options s noatime,ro" "${LAST_LOG}"
+assert_not_contains "does not chmod 777 on read-only mount" "chmod 777 ${MNT_EXT4_RO}" "${LAST_LOG}"
+assert_eq "does not create SteamLibrary on read-only mount" "false" "$( [[ -d "${MNT_EXT4_RO}/SteamLibrary" ]] && echo true || echo false )"
 
 MNT_BTRFS="${RUN_MEDIA}/deck/BtrfsDrive"
 mkdir -p "${MNT_BTRFS}"
