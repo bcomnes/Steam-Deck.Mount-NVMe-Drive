@@ -54,26 +54,24 @@ if grep -Fxq "${DEV_DISK}" <<< "${ROOT_DEVS}"; then
     exit 0
 fi
 
-# Shared between this and the auto-mount script to ensure we're not double-triggering nor automounting while formatting
-# or vice-versa.
-MOUNT_LOCK="/var/run/jupiter-automount-${DEVBASE//\/_}.lock"
+# Shared between this, Valve's block-device-event.sh, and steamos-format-device so we
+# don't double-trigger or automount while formatting (or vice-versa).
+# Wait briefly (-w 10) rather than failing immediately (-n) so that on SteamOS versions
+# where Valve's 99-holo-automount.rules also matches nvme* (ext4 only), we wait for Valve
+# to release the lock before handling ntfs/btrfs/exfat (or seeing ext4 is already mounted).
+# Note: intentionally do NOT unlink MOUNT_LOCK on exit (matching Valve's common-functions),
+# because removing an active flock file can break mutual exclusion across concurrent callers;
+# /var/run is tmpfs and cleared on reboot.
+MOUNT_LOCK="/var/run/jupiter-automount-${DEVBASE//\//_}.lock"
 
 # Obtain lock
 exec 9<>"$MOUNT_LOCK"
-if ! flock -n 9; then
+if ! flock -w 10 9; then
     echo "$MOUNT_LOCK is active: ignoring action $ACTION"
     # Do not return a success exit code: it could end up putting the service in 'started' state without doing the mount
     # work (further start commands will be ignored after that)
     exit 1
 fi
-
-# Cleanup function for lock file
-cleanup_lock() {
-    rm -f "${MOUNT_LOCK}"
-}
-
-# Set trap to cleanup lock on script exit
-trap cleanup_lock EXIT
 
 # Target SteamOS user (defaults to 'deck', matching valve/steamos-automount.sh).
 # Resolved dynamically instead of hardcoding UID 1000.
@@ -119,6 +117,15 @@ do_mount()
     # NOTE: these values are ABI, since they are sent to the Steam client
     readonly FSCK_ERROR=1
     readonly MOUNT_ERROR=2
+
+    # Skip if the device is already mounted (e.g. via /etc/fstab, steamos-format-device,
+    # or SteamOS's native holo-automount on future SteamOS releases).
+    local existing_mount
+    existing_mount=$(findmnt -fno TARGET "${DEVICE}" || true)
+    if [[ -n "${existing_mount}" ]]; then
+        echo "Skipping ${DEVICE}: already mounted at ${existing_mount}"
+        exit 0
+    fi
 
     # Get info for this drive: $ID_FS_LABEL, and $ID_FS_TYPE
     dev_json=$(lsblk -o PATH,LABEL,FSTYPE --json -- "$DEVICE" | jq '.blockdevices[0]')

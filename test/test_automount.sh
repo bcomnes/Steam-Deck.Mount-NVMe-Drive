@@ -94,6 +94,19 @@ printf 'chown %s\n' "$*" >> "${MOCK_LOG_FILE}"
 exit 0
 EOF
 
+cat > "${MOCK_BIN}/id" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "-u" ]]; then
+    printf '%s\n' "${MOCK_UID:-1000}"
+    exit 0
+fi
+if [[ "$1" == "-g" ]]; then
+    printf '%s\n' "${MOCK_GID:-1000}"
+    exit 0
+fi
+exit 1
+EOF
+
 chmod +x "${MOCK_BIN}/"*
 
 PASS=0
@@ -172,6 +185,9 @@ run_case() {
 }
 
 echo "=== Static checks ==="
+grep -Fq 'ENV{PARTNAME}=="esp|efi-*|rootfs-*|var-*|home", GOTO="steamos_automount_supplement_end"' "${REPO_ROOT}/lib/100-steamos-automount-supplement.rules"
+assert_eq "udev rule skips SteamOS OS PARTNAME labels" "0" "$?"
+
 grep -Eq '^KERNEL=="nvme\[0-9\]n1\|.*ENV\{ID_FS_USAGE\}=="filesystem", ACTION=="add"' "${REPO_ROOT}/lib/100-steamos-automount-supplement.rules"
 assert_eq "udev add rule matches nvme0-9 with ID_FS_USAGE=filesystem" "0" "$?"
 
@@ -214,7 +230,7 @@ assert_eq "does not invoke busctl when root detection fails" "" "${LAST_LOG}"
 MNT_PARTIAL="${RUN_MEDIA}/deck/PartialTest"
 mkdir -p "${MNT_PARTIAL}"
 touch "${MNT_PARTIAL}/libraryfolder.vdf"
-MOCK_ROOT_SRC="/dev/nvme0n10p4" MOCK_ROOT_LSBLK=$'nvme0n10p4 part\nnvme0n10 disk\n' \
+MOCK_PGREP_RC="1" MOCK_ROOT_SRC="/dev/nvme0n10p4" MOCK_ROOT_LSBLK=$'nvme0n10p4 part\nnvme0n10 disk\n' \
     MOCK_FS_TYPE="ext4" MOCK_MOUNT_POINT="${MNT_PARTIAL}" \
     run_case add nvme0n1p1
 assert_eq "does not falsely skip nvme0n1 when root is nvme0n10" "0" "${LAST_RC}"
@@ -253,13 +269,13 @@ if (( HAS_BASH44 == 1 )); then
     MOCK_FS_TYPE="ntfs" MOCK_MOUNT_POINT="${MNT_NTFS}" run_case add nvme1n1p2
     assert_eq "mounts ntfs without libraryfolder.vdf" "0" "${LAST_RC}"
     assert_eq "creates SteamLibrary directory" "true" "$( [[ -d "${MNT_NTFS}/SteamLibrary" ]] && echo true || echo false )"
-    assert_contains "chowns SteamLibrary to deck:deck" "chown deck:deck ${MNT_NTFS}/SteamLibrary" "${LAST_LOG}"
+    assert_contains "chowns SteamLibrary to 1000:1000" "chown 1000:1000 ${MNT_NTFS}/SteamLibrary" "${LAST_LOG}"
     assert_contains "registers SteamLibrary subfolder in Steam" "Sent URL to steam: steam://addlibraryfolder/${MNT_NTFS}/SteamLibrary" "${LAST_OUT}"
 else
     MOCK_PGREP_RC="1" MOCK_FS_TYPE="ntfs" MOCK_MOUNT_POINT="${MNT_NTFS}" run_case add nvme1n1p2
     assert_eq "mounts ntfs without libraryfolder.vdf" "0" "${LAST_RC}"
     assert_eq "creates SteamLibrary directory" "true" "$( [[ -d "${MNT_NTFS}/SteamLibrary" ]] && echo true || echo false )"
-    assert_contains "chowns SteamLibrary to deck:deck" "chown deck:deck ${MNT_NTFS}/SteamLibrary" "${LAST_LOG}"
+    assert_contains "chowns SteamLibrary to 1000:1000" "chown 1000:1000 ${MNT_NTFS}/SteamLibrary" "${LAST_LOG}"
     assert_contains "logs Steam URL attempt for SteamLibrary" "steam://addlibraryfolder/${MNT_NTFS}/SteamLibrary" "${LAST_OUT}"
 fi
 
@@ -275,7 +291,12 @@ else
     assert_contains "logs btrfs SteamLibrary URL attempt" "steam://addlibraryfolder/${MNT_BTRFS}/SteamLibrary" "${LAST_OUT}"
 fi
 
-echo "=== Error & lock handling ==="
+echo "=== Already-mounted & error/lock handling ==="
+MOCK_FINDMNT_TARGET="/run/media/deck/ExistingMount" run_case add nvme1n1p1
+assert_eq "exits 0 when device is already mounted" "0" "${LAST_RC}"
+assert_contains "logs already mounted skip" "already mounted at /run/media/deck/ExistingMount" "${LAST_OUT}"
+assert_eq "does not invoke busctl when already mounted" "" "${LAST_LOG}"
+
 if (( HAS_BASH44 == 1 )); then
     MOCK_FS_TYPE="ext4" MOCK_BUSCTL_RC="1" run_case add nvme1n1p1
     assert_eq "exits 1 when busctl Mount fails" "1" "${LAST_RC}"
