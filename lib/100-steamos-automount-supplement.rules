@@ -23,6 +23,8 @@
 #KERNEL=="nvme0n1p9|nvme0n1p1[0-9]", ACTION=="remove", RUN+="/bin/systemctl stop --no-block external-drive-mount@%k.service"
 
 # All NVMe drives (nvme0n1-nvme9n1) - automount.sh detects and skips the root drive at runtime,
-# since NVMe device numbering can change between boots
-KERNEL=="nvme[0-9]n1|nvme[0-9]n1p[0-9]|nvme[0-9]n1p[0-9][0-9]", ACTION=="add", RUN+="/bin/systemctl start --no-block external-drive-mount@%k.service"
-KERNEL=="nvme[0-9]n1|nvme[0-9]n1p[0-9]|nvme[0-9]n1p[0-9][0-9]", ACTION=="remove", RUN+="/bin/systemctl stop --no-block external-drive-mount@%k.service"
+# since NVMe device numbering can change between boots.
+# Restrict to filesystem devices (matching Valve's 99-steamos-automount.rules) so unformatted
+# whole-disk nodes and non-filesystem partitions don't spawn failing mount units.
+KERNEL=="nvme[0-9]n1|nvme[0-9]n1p[0-9]|nvme[0-9]n1p[0-9][0-9]", ENV{ID_FS_USAGE}=="filesystem", ACTION=="add", RUN+="/bin/systemctl start --no-block external-drive-mount@%k.service"
+KERNEL=="nvme[0-9]n1|nvme[0-9]n1p[0-9]|nvme[0-9]n1p[0-9][0-9]", ENV{ID_FS_USAGE}=="filesystem", ACTION=="remove", RUN+="/bin/systemctl stop --no-block external-drive-mount@%k.service"
