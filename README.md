@@ -114,6 +114,39 @@ sudo systemctl daemon-reload
 
 Note: This only removes the supplemental NVMe drive mounting. Valve's built-in external drive mounting will continue to work normally.
 
+## Troubleshooting
+
+### Checking Mount Logs
+
+To inspect automount activity and errors:
+
+```bash
+journalctl -u 'external-drive-mount@*.service' -b
+```
+
+### NTFS Drive Fails to Mount ("volume is dirty")
+
+Linux's `ntfs3` kernel driver refuses to mount NTFS partitions that have the dirty bit set (commonly caused by Windows Fast Startup or an unclean shutdown). If mounting fails, check kernel messages:
+
+```bash
+dmesg | grep -i ntfs
+```
+
+If you see:
+
+```text
+ntfs3: nvme1n1p1: volume is dirty and "force" flag is not set!
+```
+
+This script intentionally does **not** pass the `force` mount option, because force-mounting a dirty NTFS volume read-write risks data corruption. To fix it safely:
+
+1. **Recommended (Windows):** Attach the drive to Windows, run `chkdsk X: /f` (replacing `X:` with the drive letter), disable Windows **Fast Startup**, and cleanly shut down or eject the drive.
+2. **Fallback (Linux):** If you don't have access to Windows, you can clear the dirty flag with `ntfsfix` (if installed):
+   ```bash
+   sudo ntfsfix -d /dev/nvme1n1p1
+   ```
+   *(Replace `/dev/nvme1n1p1` with your actual partition device from `lsblk`.)*
+
 ## Support
 
 If you encounter issues, please report them in the [GitHub Issues](https://github.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/issues) section.

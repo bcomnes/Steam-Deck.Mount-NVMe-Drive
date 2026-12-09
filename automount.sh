@@ -174,6 +174,9 @@ do_mount()
     if (( ret != 0 )); then
         send_steam_url "system/devicemountresult" "${DEVBASE}/${MOUNT_ERROR}"
         echo "Error mounting ${DEVICE} (status = $ret)"
+        if [[ "${ID_FS_TYPE}" == "ntfs" ]]; then
+            echo "Hint: if kernel logs (dmesg | grep -i ntfs) report a dirty NTFS volume, run chkdsk on Windows or 'sudo ntfsfix -d ${DEVICE}' before retrying."
+        fi
         exit 1
     fi
 
