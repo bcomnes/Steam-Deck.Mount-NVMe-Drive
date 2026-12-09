@@ -46,6 +46,7 @@ function install_automount () {
   echo "Downloading Required Files"
   curl -fsSL -o "$tmp_dir/automount.sh" "$repo_url/automount.sh"
   curl -fsSL -o "$tmp_dir/external-drive-mount@.service" "$repo_lib_dir/external-drive-mount@.service"
+  curl -fsSL -o "$tmp_dir/external-drive-mount-retrigger.service" "$repo_lib_dir/external-drive-mount-retrigger.service"
   curl -fsSL -o "$tmp_dir/100-steamos-automount-supplement.rules" "$repo_lib_dir/100-steamos-automount-supplement.rules"
 
   echo "Making script folder $script_install_dir"
@@ -73,16 +74,21 @@ function install_automount () {
   echo "Copying $tmp_dir/external-drive-mount@.service to $service_install_dir/external-drive-mount@.service"
   sudo cp "$tmp_dir/external-drive-mount@.service" "$service_install_dir/external-drive-mount@.service"
 
+  echo "Copying $tmp_dir/external-drive-mount-retrigger.service to $service_install_dir/external-drive-mount-retrigger.service"
+  sudo cp "$tmp_dir/external-drive-mount-retrigger.service" "$service_install_dir/external-drive-mount-retrigger.service"
+
   echo "Adding atomic-update configuration to preserve files across SteamOS updates"
   sudo mkdir -p /etc/atomic-update.conf.d
   sudo tee /etc/atomic-update.conf.d/external-drive-mount.conf > /dev/null <<EOF
 /etc/udev/rules.d/100-steamos-automount-supplement.rules
 /etc/systemd/system/external-drive-mount@.service
+/etc/systemd/system/external-drive-mount-retrigger.service
 EOF
 
   echo "Reloading Services"
   sudo udevadm control --reload
   sudo systemctl daemon-reload
+  sudo systemctl enable external-drive-mount-retrigger.service
 }
 
 install_automount

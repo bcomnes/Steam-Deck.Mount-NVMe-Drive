@@ -1,0 +1,15 @@
+# /etc/systemd/system/external-drive-mount-retrigger.service
+# Re-sends Steam library registration for NVMe drives mounted during early boot
+# before Steam was running. Skipped entirely by systemd when no registrations are pending.
+
+[Unit]
+Description=Register Mounted NVMe Steam Libraries After Boot
+After=graphical.target
+ConditionPathExists=/run/nvme-automount-pending
+
+[Service]
+Type=simple
+ExecStart=/home/deck/.local/share/scawp/SDMED/automount.sh retrigger-all
+
+[Install]
+WantedBy=graphical.target

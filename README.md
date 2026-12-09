@@ -41,7 +41,8 @@ The script uses a udev rule at `/etc/udev/rules.d/100-steamos-automount-suppleme
 
 **System components:**
 - udev rule: `/etc/udev/rules.d/100-steamos-automount-supplement.rules`
-- systemd service: `/etc/systemd/system/external-drive-mount@.service`
+- systemd mount service: `/etc/systemd/system/external-drive-mount@.service`
+- systemd boot retrigger service: `/etc/systemd/system/external-drive-mount-retrigger.service`
 - mount script: `/home/deck/.local/share/scawp/SDMED/automount.sh`
 
 No `/etc/fstab` entries are required, though existing fstab entries will continue to work.
@@ -73,8 +74,10 @@ git pull
 sudo install -m 555 automount.sh /home/deck/.local/share/scawp/SDMED/automount.sh
 sudo cp lib/100-steamos-automount-supplement.rules /etc/udev/rules.d/100-steamos-automount-supplement.rules
 sudo cp lib/external-drive-mount@.service /etc/systemd/system/external-drive-mount@.service
+sudo cp lib/external-drive-mount-retrigger.service /etc/systemd/system/external-drive-mount-retrigger.service
 sudo udevadm control --reload
 sudo systemctl daemon-reload
+sudo systemctl enable external-drive-mount-retrigger.service
 ```
 
 Reboot to apply cleanly across all NVMe devices. If a secondary NVMe drive is currently unmounted on this boot (for example, because it enumerated as `nvme0n1`), you can also trigger it without rebooting:
@@ -110,8 +113,10 @@ curl -fsSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-NVMe-Drive
 Alternatively, you can manually remove the components:
 
 ```bash
+sudo systemctl disable external-drive-mount-retrigger.service
 sudo rm /etc/udev/rules.d/100-steamos-automount-supplement.rules
 sudo rm /etc/systemd/system/external-drive-mount@.service
+sudo rm /etc/systemd/system/external-drive-mount-retrigger.service
 sudo rm /etc/atomic-update.conf.d/external-drive-mount.conf
 sudo rm -r /home/deck/.local/share/scawp/SDMED
 sudo udevadm control --reload
