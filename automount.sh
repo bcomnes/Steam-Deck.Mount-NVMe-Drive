@@ -75,6 +75,12 @@ cleanup_lock() {
 # Set trap to cleanup lock on script exit
 trap cleanup_lock EXIT
 
+# Target SteamOS user (defaults to 'deck', matching valve/steamos-automount.sh).
+# Resolved dynamically instead of hardcoding UID 1000.
+MOUNT_USER="${MOUNT_USER:-deck}"
+DECK_UID=$(id -u "${MOUNT_USER}")
+DECK_GID=$(id -g "${MOUNT_USER}")
+
 # Wait N seconds for steam
 wait_steam()
 {
@@ -94,7 +100,7 @@ send_steam_url()
   if pgrep -x "steam" > /dev/null; then
       # TODO use -ifrunning and check return value - if there was a steam process and it returns -1, the message wasn't sent
       # need to retry until either steam process is gone or -ifrunning returns 0, or timeout i guess
-      systemd-run -M 1000@ --user --collect --wait sh -c "./.steam/root/ubuntu12_32/steam steam://${command}/${encoded@Q}"
+      systemd-run -M "${DECK_UID}@" --user --collect --wait sh -c "./.steam/root/ubuntu12_32/steam steam://${command}/${encoded@Q}"
       echo "Sent URL to steam: steam://${command}/${arg} (steam://${command}/${encoded})"
   else
       echo "Could not send steam URL steam://${command}/${arg} (steam://${command}/${encoded}) -- steam not running"
@@ -167,7 +173,7 @@ do_mount()
                 /org/freedesktop/UDisks2/block_devices/"${DEVBASE}"                                \
                 org.freedesktop.UDisks2.Filesystem                                                 \
                 Mount 'a{sv}' 3                                                                    \
-                  as-user s deck                                                                   \
+                  as-user s "${MOUNT_USER}"                                                        \
                   auth.no_user_interaction b true                                                  \
                   options                  s "$OPTS") || ret=$?
 
@@ -212,9 +218,8 @@ do_mount()
     if [ -f "${mount_point}/libraryfolder.vdf" ]; then
         send_steam_url "addlibraryfolder" "${mount_point}"
     else
-        #TODO check permissions are 1000  when creating new SteamLibrary
         mkdir -p "${mount_point}/SteamLibrary"
-        chown deck:deck "${mount_point}/SteamLibrary"
+        chown "${DECK_UID}:${DECK_GID}" "${mount_point}/SteamLibrary"
         send_steam_url "addlibraryfolder" "${mount_point}/SteamLibrary"
     fi
 }
