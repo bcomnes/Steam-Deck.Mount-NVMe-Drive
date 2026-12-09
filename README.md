@@ -49,8 +49,35 @@ You'll need to enter your sudo password (run `passwd` first if you haven't set o
 Open Konsole and run:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-External-Drive/supplemental/curl_install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/supplemental/curl_install.sh | bash
 ```
+
+### Updating an Existing Installation
+
+#### Via One-line Installer
+
+Re-run the one-line installer above—it safely overwrites `automount.sh` (preserving `555` permissions), the udev rule, and the systemd unit, then reloads udev and systemd.
+
+#### From a Local Git Clone
+
+If you cloned this repository locally on your SteamOS machine:
+
+```bash
+git pull
+sudo install -m 555 automount.sh /home/deck/.local/share/scawp/SDMED/automount.sh
+sudo cp lib/100-steamos-automount-supplement.rules /etc/udev/rules.d/100-steamos-automount-supplement.rules
+sudo cp lib/external-drive-mount@.service /etc/systemd/system/external-drive-mount@.service
+sudo udevadm control --reload
+sudo systemctl daemon-reload
+```
+
+Reboot to apply cleanly across all NVMe devices. If a secondary NVMe drive is currently unmounted on this boot (for example, because it enumerated as `nvme0n1`), you can also trigger it without rebooting:
+
+```bash
+sudo udevadm trigger --action=add /dev/nvme0n1p1
+```
+
+> **Note:** If a machine previously booted with the OS drive at `nvme1n1` under an older version of this script, check **Steam → Settings → Storage** and `/run/media/deck/` to remove any SteamOS system partitions (such as `rootfs-B` or `var-B`) that may have been registered as library folders.
 
 ### Persistence Across Updates
 
@@ -69,7 +96,7 @@ Drives will be auto-mounted to `/run/media/deck/[LABEL]`. For example:
 Open Konsole and run:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-External-Drive/supplemental/curl_uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/supplemental/curl_uninstall.sh | bash
 ```
 
 ### Manual Uninstall
@@ -89,7 +116,7 @@ Note: This only removes the supplemental NVMe drive mounting. Valve's built-in e
 
 ## Support
 
-If you encounter issues, please report them in the [GitHub Issues](https://github.com/bcomnes/Steam-Deck.Mount-External-Drive/issues) section.
+If you encounter issues, please report them in the [GitHub Issues](https://github.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/issues) section.
 
 ## License
 

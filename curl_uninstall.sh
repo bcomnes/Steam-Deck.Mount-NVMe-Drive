@@ -1,10 +1,10 @@
 #!/bin/bash
 #Steam Deck External NVMe Mount Uninstaller
-#License: DBAD: https://github.com/bcomnes/Steam-Deck.Mount-External-Drive/blob/supplemental/LICENSE.md
-#Source: https://github.com/bcomnes/Steam-Deck.Mount-External-Drive/tree/supplemental
+#License: DBAD: https://github.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/blob/supplemental/LICENSE.md
+#Source: https://github.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/tree/supplemental
 # Use at own Risk!
 
-#curl -sSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-External-Drive/supplemental/curl_uninstall.sh | bash
+#curl -fsSL https://raw.githubusercontent.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/supplemental/curl_uninstall.sh | bash
 
 #stop running script if anything returns an error (non-zero exit )
 set -e
@@ -18,26 +18,22 @@ device_name="$(uname --nodename)"
 user="$(id -u deck)"
 
 if [ "$device_name" != "steamdeck" ] || [ "$user" != "1000" ]; then
-  zenity --question --width=400 \
+  if ! zenity --question --width=400 \
   --text="This code has been written specifically for the Steam Deck with user Deck \
   \nIt appears you are running on a different system/non-standard configuration. \
-  \nAre you sure you want to continue?"
-  if [ "$?" != 0 ]; then
-    #NOTE: This code will never be reached due to "set -e", the system will already exit for us but just incase keep this
+  \nAre you sure you want to continue?"; then
     echo "bye then! xxx"
-    exit 1;
+    exit 1
   fi
 fi
 
 function uninstall_automount () {
-  zenity --question --width=400 \
+  if ! zenity --question --width=400 \
     --text="This will remove the External NVMe Auto-Mount Service from your system. \
   \nValve's built-in external drive mounting will continue to work normally. \
-  \nDo you want to proceed with uninstallation?"
-  if [ "$?" != 0 ]; then
-    #NOTE: This code will never be reached due to "set -e", the system will already exit for us but just incase keep this
+  \nDo you want to proceed with uninstallation?"; then
     echo "bye then! xxx"
-    exit 0;
+    exit 0
   fi
 
   echo "Removing udev rules..."

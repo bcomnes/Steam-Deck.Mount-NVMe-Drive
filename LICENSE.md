@@ -34,4 +34,4 @@
 This project is a derivative work based on the original [Steam-Deck.Mount-External-Drive](https://github.com/scawp/Steam-Deck.Mount-External-Drive) by scawp. The derivative modifications focus on supplementing rather than overriding Valve's built-in automount system and adding persistence across SteamOS updates.
 
 Original work: https://github.com/scawp/Steam-Deck.Mount-External-Drive
-This derivative: https://github.com/bcomnes/Steam-Deck.Mount-External-Drive/tree/supplemental
+This derivative: https://github.com/bcomnes/Steam-Deck.Mount-NVMe-Drive/tree/supplemental
