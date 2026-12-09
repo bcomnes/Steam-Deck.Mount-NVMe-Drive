@@ -21,19 +21,33 @@ ACTION=$1
 DEVBASE=$2
 DEVICE="/dev/${DEVBASE}"
 
-# Skip devices that belong to the root drive (the OS drive).
-# NVMe device numbering can change between boots, so we detect the root drive dynamically
-# rather than assuming nvme0 is always the OS drive.
+# Skip devices belonging to the OS root drive before acquiring any mount lock.
+# Linux enumerates NVMe controllers asynchronously across PCIe probing, so the OS
+# drive is not guaranteed to stay at nvme0n1 between boots on multi-NVMe systems.
+# Checking here (before MOUNT_LOCK) also avoids creating lock files for OS partitions.
+
+# -v (--nofsroot) strips btrfs subvolume suffixes (e.g. /dev/nvme0n1p4[/@] -> /dev/nvme0n1p4)
+# so lsblk receives a valid block device path.
 ROOT_SRC=$(findmnt -v -n -o SOURCE / || true)
 ROOT_DEVS=""
 if [[ -n "${ROOT_SRC}" ]]; then
+    # Walk the inverse block dependency tree (-s) in list format (-l, no tree art) to find
+    # the underlying physical disk(s). This handles plain partitions, whole-disk roots,
+    # stacked devices (LUKS/LVM), and multi-disk roots where PKNAME alone only walks one level.
     ROOT_DEVS=$(lsblk -nlso NAME,TYPE -- "${ROOT_SRC}" 2>/dev/null | awk '$2 == "disk" {print $1}' || true)
 fi
+
+# Fail closed: if we cannot identify the OS disk, refuse to proceed rather than
+# risking mounting SteamOS A/B system partitions.
 if [[ -z "${ROOT_DEVS}" ]]; then
     echo "Error: could not determine root drive (source: '${ROOT_SRC}'); refusing to process ${DEVBASE}"
     exit 1
 fi
-# Extract the NVMe controller+namespace prefix (e.g. nvme1n1p3 -> nvme1n1)
+
+# Derive the parent NVMe disk name via string stripping (e.g. nvme1n1p3 -> nvme1n1)
+# rather than querying /dev/${DEVBASE}, so this still works on 'remove' events after
+# the device node is gone. Use whole-line exact matching (-Fxq) to support multi-disk
+# roots without partial-name matches.
 DEV_DISK="${DEVBASE%%p[0-9]*}"
 if grep -Fxq "${DEV_DISK}" <<< "${ROOT_DEVS}"; then
     echo "Skipping ${DEVBASE}: device is on root drive (${DEV_DISK})"
