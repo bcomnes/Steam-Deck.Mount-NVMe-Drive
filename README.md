@@ -29,10 +29,10 @@ This script supplements Valve's built-in automount system (`/usr/lib/hwsupport/s
 - Additional NVMe drives (`nvme0n1-nvme9n1`, dynamically skipping whichever drive holds the OS root since NVMe numbering can change across boots) — useful for additional internal drives or external NVMe enclosures
 - `ext4`, `ntfs`, `btrfs`, and `exfat` filesystem support on these drives
 
-The script installs a udev rule at `/etc/udev/rules.d/100-steamos-automount-supplement.rules` that runs after Valve's built-in rules (`/usr/lib/udev/rules.d/99-steamos-automount.rules` / `99-holo-automount.rules`) without overriding them.
+The script installs a udev rule at `/etc/udev/rules.d/99-z-steamos-automount-supplement.rules` that runs after `60-persistent-storage.rules` and Valve's built-in rules (`/usr/lib/udev/rules.d/99-steamos-automount.rules` / `99-holo-automount.rules`) without overriding them.
 
 **System components:**
-- udev rule: `/etc/udev/rules.d/100-steamos-automount-supplement.rules`
+- udev rule: `/etc/udev/rules.d/99-z-steamos-automount-supplement.rules`
 - systemd mount service: `/etc/systemd/system/external-drive-mount@.service`
 - systemd boot retrigger service: `/etc/systemd/system/external-drive-mount-retrigger.service`
 - mount script: `/home/deck/.local/share/scawp/SDMED/automount.sh`
@@ -64,11 +64,12 @@ If you cloned this repository locally on your SteamOS machine:
 ```bash
 git pull
 sudo install -m 555 automount.sh /home/deck/.local/share/scawp/SDMED/automount.sh
-sudo cp lib/100-steamos-automount-supplement.rules /etc/udev/rules.d/100-steamos-automount-supplement.rules
+sudo cp lib/99-z-steamos-automount-supplement.rules /etc/udev/rules.d/99-z-steamos-automount-supplement.rules
+sudo rm -f /etc/udev/rules.d/100-steamos-automount-supplement.rules
 sudo cp lib/external-drive-mount@.service /etc/systemd/system/external-drive-mount@.service
 sudo cp lib/external-drive-mount-retrigger.service /etc/systemd/system/external-drive-mount-retrigger.service
 sudo tee /etc/atomic-update.conf.d/external-drive-mount.conf > /dev/null <<EOF
-/etc/udev/rules.d/100-steamos-automount-supplement.rules
+/etc/udev/rules.d/99-z-steamos-automount-supplement.rules
 /etc/systemd/system/external-drive-mount@.service
 /etc/systemd/system/external-drive-mount-retrigger.service
 /etc/systemd/system/graphical.target.wants/external-drive-mount-retrigger.service
@@ -112,7 +113,7 @@ Alternatively, you can manually remove the components:
 
 ```bash
 sudo systemctl disable external-drive-mount-retrigger.service
-sudo rm /etc/udev/rules.d/100-steamos-automount-supplement.rules
+sudo rm -f /etc/udev/rules.d/99-z-steamos-automount-supplement.rules /etc/udev/rules.d/100-steamos-automount-supplement.rules
 sudo rm /etc/systemd/system/external-drive-mount@.service
 sudo rm /etc/systemd/system/external-drive-mount-retrigger.service
 sudo rm /etc/atomic-update.conf.d/external-drive-mount.conf
@@ -155,6 +156,35 @@ This script intentionally does **not** pass the `force` mount option, because fo
    sudo ntfsfix -d /dev/nvme1n1p1
    ```
    *(Replace `/dev/nvme1n1p1` with your actual partition device from `lsblk`.)*
+
+## Upstream Tracking
+
+This fork tracks two upstream sources:
+
+### 1. Fork Origin (`scawp/Steam-Deck.Mount-External-Drive`)
+
+- **Repository:** [scawp/Steam-Deck.Mount-External-Drive](https://github.com/scawp/Steam-Deck.Mount-External-Drive)
+- **Last checked commit (`main`):** [`a32922d`](https://github.com/scawp/Steam-Deck.Mount-External-Drive/commit/a32922d7025d583db02938a21bb1dd053beffdd4) (*Merge pull request #28 from scawp/ext4-fix*, Nov 23, 2023)
+- **Status:** Fully synced; no newer upstream commits since Nov 2023.
+
+### 2. SteamOS Built-in Automount (`jupiter-hw-support`)
+
+- **Official upstream repo (private Valve GitLab):** `https://gitlab.steamos.cloud/jupiter/jupiter-hw-support`
+- **Official public source tarballs (`.src.tar.gz`):**
+  - All branches: [steamdeck-packages.steamos.cloud/archlinux-mirror/sources/](https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/)
+  - Stable (`jupiter-rel`): [sources/jupiter-rel/](https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/jupiter-rel/)
+  - SteamOS 3.9 (`jupiter-3.9`): [sources/jupiter-3.9/](https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/jupiter-3.9/)
+  - Next (`jupiter-main`): [sources/jupiter-main/](https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/jupiter-main/)
+- **Unofficial community git mirrors** (unpacked from Valve's official tarballs for browsing/diffing):
+  - GitHub: [Jovian-Experiments/jupiter-hw-support](https://github.com/Jovian-Experiments/jupiter-hw-support/tags)
+  - GitLab: [evlaV/jupiter-hw-support](https://gitlab.com/evlaV/jupiter-hw-support)
+
+The vendored reference files in `valve/` were captured from SteamOS 3.5+ on 2025-07-26 (commit `67cf06e2c646cb42ec2ec6923805a999e8a86b85`).
+
+| SteamOS Branch | Official Package / Unofficial Mirror Ref | Automount Files (via GitHub mirror) | Status / Notes |
+|---|---|---|---|
+| **SteamOS 3.9** | `jupiter-hw-support 3.9.20260930.1-1` (verified on 3.9.5) / [`jupiter-3.9-20261028.1`](https://github.com/Jovian-Experiments/jupiter-hw-support/tree/jupiter-3.9-20261028.1) (`c198c59`) | [`99-holo-automount.rules`](https://github.com/Jovian-Experiments/jupiter-hw-support/blob/jupiter-3.9-20261028.1/usr/lib/udev/rules.d/99-holo-automount.rules), [`holo-automount.sh`](https://github.com/Jovian-Experiments/jupiter-hw-support/blob/jupiter-3.9-20261028.1/usr/lib/hwsupport/holo-automount.sh) | Renamed from `steamos-automount`; still only matches `mmcblk*\|sd*` (`ext4` only). This project is still required for NVMe drives on 3.9. |
+| **SteamOS `main` / next** | `sources/jupiter-main/` / [`jupiter-20261028.1`](https://github.com/Jovian-Experiments/jupiter-hw-support/tree/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4) (`98440ed`) | [`99-holo-automount.rules`](https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/udev/rules.d/99-holo-automount.rules), [`holo-automount.sh`](https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/hwsupport/holo-automount.sh), [`block-device-event.sh`](https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/hwsupport/block-device-event.sh), [`common-functions`](https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/hwsupport/common-functions) | Expands native automount to `mmcblk*\|sd*\|nvme*\|vd*` (`ext4` only) with `ENV{PARTNAME}` + `/efi/SteamOS/partsets/all` OS filtering. Our script mirrors `PARTNAME` filtering, skips already-mounted drives, and uses cooperative `flock -w 10` locking to coexist cleanly. |
 
 ## Support
 

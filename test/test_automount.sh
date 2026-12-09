@@ -205,10 +205,22 @@ run_case() {
 }
 
 echo "=== Static checks ==="
-grep -Fq 'ENV{PARTNAME}=="esp|efi-*|rootfs-*|var-*|home", GOTO="steamos_automount_supplement_end"' "${REPO_ROOT}/lib/100-steamos-automount-supplement.rules"
+RULES_NAME="99-z-steamos-automount-supplement.rules"
+RULES_FILE="${REPO_ROOT}/lib/${RULES_NAME}"
+
+# udev sorts rule filenames lexicographically (C locale); verify our rule sorts AFTER
+# 60-persistent-storage.rules (sets ID_FS_USAGE via blkid) and Valve's 99-* rules.
+ORDER_CHECK=$(LC_ALL=C printf '%s\n' \
+    "60-persistent-storage.rules" \
+    "99-holo-automount.rules" \
+    "99-steamos-automount.rules" \
+    "${RULES_NAME}" | LC_ALL=C sort | tail -n 1)
+assert_eq "udev rule sorts lexicographically after 60-* and Valve 99-* rules" "${RULES_NAME}" "${ORDER_CHECK}"
+
+grep -Fq 'ENV{PARTNAME}=="esp|efi-*|rootfs-*|var-*|home", GOTO="steamos_automount_supplement_end"' "${RULES_FILE}"
 assert_eq "udev rule skips SteamOS OS PARTNAME labels" "0" "$?"
 
-grep -Eq '^KERNEL=="nvme\[0-9\]n1\|.*ENV\{ID_FS_USAGE\}=="filesystem", ACTION=="add"' "${REPO_ROOT}/lib/100-steamos-automount-supplement.rules"
+grep -Eq '^KERNEL=="nvme\[0-9\]n1\|.*ENV\{ID_FS_USAGE\}=="filesystem", ACTION=="add"' "${RULES_FILE}"
 assert_eq "udev add rule matches nvme0-9 with ID_FS_USAGE=filesystem" "0" "$?"
 
 grep -Fq 'ExecStart=/home/deck/.local/share/scawp/SDMED/automount.sh add %i' "${REPO_ROOT}/lib/external-drive-mount@.service"

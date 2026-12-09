@@ -1,8 +1,12 @@
-# /etc/udev/rules.d/100-steamos-automount-supplement.rules
+# /etc/udev/rules.d/99-z-steamos-automount-supplement.rules
 # sudo udevadm control --reload
 #
-# Supplemental automount rules that run AFTER Valve's 99-steamos-automount.rules
-# (renamed to 99-holo-automount.rules in SteamOS 3.9+).
+# Supplemental automount rules that run AFTER 60-persistent-storage.rules (which populates
+# ENV{ID_FS_USAGE} via blkid) and AFTER Valve's 99-steamos-automount.rules /
+# 99-holo-automount.rules.
+# NOTE: udev sorts rule filenames lexicographically (not numerically), so a 100-* prefix
+# would sort BEFORE 60-persistent-storage.rules ('1' < '6'). Using 99-z-* guarantees this
+# rule runs after both 60-* and Valve's 99-* rules.
 #
 # Valve's built-in rules already handle sd* (USB/SATA) and mmcblk* (SD cards), so this
 # file only matches NVMe drives (nvme0n1-nvme9n1 and their partitions).

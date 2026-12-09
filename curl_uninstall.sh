@@ -14,13 +14,15 @@ service_install_dir="/etc/systemd/system"
 script_install_dir="/home/deck/.local/share/scawp/SDMED"
 atomic_config_dir="/etc/atomic-update.conf.d"
 
-device_name="$(uname --nodename)"
-user="$(id -u deck)"
+is_steamos=0
+if [ -r /etc/os-release ] && grep -qx 'ID=steamos' /etc/os-release; then
+  is_steamos=1
+fi
 
-if [ "$device_name" != "steamdeck" ] || [ "$user" != "1000" ]; then
+if [ "$is_steamos" -ne 1 ] || ! id -u deck >/dev/null 2>&1; then
   if ! zenity --question --width=400 \
-  --text="This code has been written specifically for the Steam Deck with user Deck \
-  \nIt appears you are running on a different system/non-standard configuration. \
+  --text="This script is written for SteamOS with user deck. \
+  \nIt appears you are running on a different OS or non-standard configuration. \
   \nAre you sure you want to continue?"; then
     echo "bye then! xxx"
     exit 1
@@ -37,11 +39,16 @@ function uninstall_automount () {
   fi
 
   echo "Removing udev rules..."
-  if [ -f "$rules_install_dir/100-steamos-automount-supplement.rules" ]; then
-    sudo rm "$rules_install_dir/100-steamos-automount-supplement.rules"
-    echo "Removed $rules_install_dir/100-steamos-automount-supplement.rules"
+  if [ -f "$rules_install_dir/99-z-steamos-automount-supplement.rules" ]; then
+    sudo rm "$rules_install_dir/99-z-steamos-automount-supplement.rules"
+    echo "Removed $rules_install_dir/99-z-steamos-automount-supplement.rules"
   else
     echo "udev rules file not found, skipping..."
+  fi
+
+  if [ -f "$rules_install_dir/100-steamos-automount-supplement.rules" ]; then
+    sudo rm "$rules_install_dir/100-steamos-automount-supplement.rules"
+    echo "Removed legacy $rules_install_dir/100-steamos-automount-supplement.rules"
   fi
 
   echo "Removing systemd services..."
