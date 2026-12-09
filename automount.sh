@@ -4,12 +4,12 @@ set -euo pipefail
 
 # Originally from https://serverfault.com/a/767079
 
-# This script is called from our systemd unit file to mount or unmount
-# an NVMe drive.
+# This script is called from our systemd unit files to mount an NVMe drive
+# and register its Steam library.
 
 usage()
 {
-    echo "Usage: $0 {add|remove|retrigger} device_name (e.g. nvme1n1p1) | $0 retrigger-all"
+    echo "Usage: $0 add <device_name> (e.g. nvme1n1p1) | $0 retrigger-all"
     exit 1
 }
 
@@ -17,7 +17,7 @@ if [[ $# -eq 1 && $1 == "retrigger-all" ]]; then
     ACTION=$1
     DEVBASE=""
     DEVICE=""
-elif [[ $# -eq 2 ]]; then
+elif [[ $# -eq 2 && $1 == "add" ]]; then
     ACTION=$1
     DEVBASE=$2
     DEVICE="/dev/${DEVBASE}"
@@ -100,17 +100,18 @@ wait_steam()
 
 send_steam_url()
 {
-  local command="$1"
-  local arg="$2"
-  local encoded=$(urlencode "$arg")
-  if pgrep -x "steam" > /dev/null; then
-      # TODO use -ifrunning and check return value - if there was a steam process and it returns -1, the message wasn't sent
-      # need to retry until either steam process is gone or -ifrunning returns 0, or timeout i guess
-      systemd-run -M "${DECK_UID}@" --user --collect --wait sh -c "./.steam/root/ubuntu12_32/steam steam://${command}/${encoded@Q}"
-      echo "Sent URL to steam: steam://${command}/${arg} (steam://${command}/${encoded})"
-  else
-      echo "Could not send steam URL steam://${command}/${arg} (steam://${command}/${encoded}) -- steam not running"
-  fi
+    local command="$1"
+    local arg="$2"
+    local encoded
+    encoded=$(urlencode "$arg")
+    if pgrep -x "steam" > /dev/null; then
+        # TODO use -ifrunning and check return value - if there was a steam process and it returns -1, the message wasn't sent
+        # need to retry until either steam process is gone or -ifrunning returns 0, or timeout i guess
+        systemd-run -M "${DECK_UID}@" --user --collect --wait sh -c "./.steam/root/ubuntu12_32/steam steam://${command}/${encoded@Q}"
+        echo "Sent URL to steam: steam://${command}/${arg} (steam://${command}/${encoded})"
+    else
+        echo "Could not send steam URL steam://${command}/${arg} (steam://${command}/${encoded}) -- steam not running"
+    fi
 }
 
 # From https://gist.github.com/HazCod/da9ec610c3d50ebff7dd5e7cac76de05
@@ -197,65 +198,39 @@ do_mount()
         exit 0
     fi
 
-    # Get info for this drive: $ID_FS_LABEL, and $ID_FS_TYPE
-    dev_json=$(lsblk -o PATH,LABEL,FSTYPE --json -- "$DEVICE" | jq '.blockdevices[0]')
-    ID_FS_LABEL=$(jq -r '.label | select(type == "string")' <<< "$dev_json")
+    # Get filesystem type for this drive
+    dev_json=$(lsblk -o PATH,FSTYPE --json -- "$DEVICE" | jq '.blockdevices[0]')
     ID_FS_TYPE=$(jq -r '.fstype | select(type == "string")' <<< "$dev_json")
 
     # Global mount options
     OPTS="noatime"
     local read_only=0
 
-    # File system type specific mount options
-    #if [[ ${ID_FS_TYPE} == "vfat" ]]; then
-    #    OPTS+=",users,gid=100,umask=000,shortname=mixed,utf8=1,flush"
-    #fi
-
-        case "${ID_FS_TYPE}" in
-                "ntfs")
-          echo "FSType is NTFS"
-          OPTS+=",rw"
-          #Extra Opts don't seem necessary anymore? add if required
-                    ;;
-                "exfat")
-          echo "FSType is exFat"
-          OPTS+=",rw"
-                    #OPTS+=",users,gid=100,umask=000,shortname=mixed,utf8=1,flush"
-                    ;;
-                "btrfs")
-          echo "FSType is btrfs"
-          OPTS+=",rw"
-                    ;;
-                "ext4")
-                    echo "FSType is ext4"
-                    # Mirror Valve's steamos-automount.sh: repair ext4 if needed, falling back
-                    # to read-only if fsck reports unrecoverable errors (ret != 0 and != 1).
-                    ret=0
-                    fsck.ext4 -y "${DEVICE}" || ret=$?
-                    if (( ret != 0 && ret != 1 )); then
-                        send_steam_url "system/devicemountresult" "${DEVBASE}/${FSCK_ERROR}"
-                        echo "Error running fsck on ${DEVICE} (status = $ret)"
-                        OPTS+=",ro"
-                        read_only=1
-                    else
-                        OPTS+=",rw"
-                    fi
-                    ;;
-                *)
-                    echo "Error mounting ${DEVICE}: unsupported fstype: ${ID_FS_TYPE} - ${dev_json}"
-                    # Note: Lock cleanup previously done here with rm "${MOUNT_LOCK}"
-                    # Now handled automatically by trap cleanup_lock EXIT
-                    exit 2
-                    ;;
-        esac
-
-    # Prior to talking to udisks, we need all udev hooks (we were started by one) to finish, so we know it has knowledge
-    # of the drive.  Our own rule starts us as a service with --no-block, so we can wait for rules to settle here
-    # safely.
-    #if ! udevadm settle; then
-    #  echo "Failed to wait for \`udevadm settle\`"
-    #  exit 1
-    #fi
+    case "${ID_FS_TYPE}" in
+        ntfs|exfat|btrfs)
+            echo "FSType is ${ID_FS_TYPE}"
+            OPTS+=",rw"
+            ;;
+        ext4)
+            echo "FSType is ext4"
+            # Mirror Valve's steamos-automount.sh: repair ext4 if needed, falling back
+            # to read-only if fsck reports unrecoverable errors (ret != 0 and != 1).
+            ret=0
+            fsck.ext4 -y "${DEVICE}" || ret=$?
+            if (( ret != 0 && ret != 1 )); then
+                send_steam_url "system/devicemountresult" "${DEVBASE}/${FSCK_ERROR}"
+                echo "Error running fsck on ${DEVICE} (status = $ret)"
+                OPTS+=",ro"
+                read_only=1
+            else
+                OPTS+=",rw"
+            fi
+            ;;
+        *)
+            echo "Error mounting ${DEVICE}: unsupported fstype: ${ID_FS_TYPE} - ${dev_json}"
+            exit 2
+            ;;
+    esac
 
     # Ask udisks to auto-mount. This needs a version of udisks that supports the 'as-user' option.
     ret=0
@@ -286,11 +261,6 @@ do_mount()
         exit 1
     fi
 
-    if [[ ${ID_FS_TYPE} == "exfat" ]]; then
-        echo "exFat does not support symlinks, do not add library to Steam"
-        exit 0
-    fi
-
     # Mirror Valve's steamos-automount.sh: ensure the target user can write to the root
     # directory of freshly formatted ext4 drives (mkfs.ext4 defaults to root:root 0755).
     if [[ ${ID_FS_TYPE} == "ext4" ]] && (( read_only == 0 )); then
@@ -298,22 +268,6 @@ do_mount()
             chmod 777 "${mount_point}" || true
         fi
     fi
-
-    # Create a symlink from /run/media to keep compatibility with apps
-    # that use the older mount point (for SD cards only).
-    case "${DEVBASE}" in
-        mmcblk0p*)
-            if [[ -z "${ID_FS_LABEL}" ]]; then
-                old_mount_point="/run/media/${DEVBASE}"
-            else
-                old_mount_point="/run/media/${mount_point##*/}"
-            fi
-            if [[ ! -d "${old_mount_point}" ]]; then
-                rm -f -- "${old_mount_point}"
-                ln -s -- "${mount_point}" "${old_mount_point}"
-            fi
-            ;;
-    esac
 
     echo "**** Mounted ${DEVICE} at ${mount_point} ****"
 
@@ -323,38 +277,6 @@ do_mount()
         echo "Skipping SteamLibrary creation on read-only mount ${mount_point}"
         register_steam_library "${mount_point}" "${ID_FS_TYPE}" 0
     fi
-}
-
-do_unmount()
-{
-    local mount_point=$(findmnt -fno TARGET "${DEVICE}" || true)
-    if [[ -n $mount_point ]]; then
-        # Remove symlink to the mount point that we're unmounting
-        find /run/media -maxdepth 1 -xdev -type l -lname "${mount_point}" -exec rm -- {} \;
-    else
-        # If we don't know the mount point then remove all broken symlinks
-        find /run/media -maxdepth 1 -xdev -xtype l -exec rm -- {} \;
-    fi
-}
-
-do_retrigger()
-{
-    local mount_point
-    local fs_type
-    mount_point=$(findmnt -fno TARGET "${DEVICE}" || true)
-    [[ -n $mount_point ]] || return 0
-    fs_type=$(findmnt -fno FSTYPE "${DEVICE}" || true)
-
-    # In retrigger mode, we want to wait a bit for steam as the common pattern is starting in parallel with a retrigger
-    wait_steam 10
-    if ! pgrep -x "steam" > /dev/null; then
-        echo "Steam did not start in time; skipping library retrigger for ${DEVICE}"
-        return 0
-    fi
-    # This is a truly gnarly way to ensure steam is ready for commands.
-    # TODO literally anything else
-    sleep 6
-    register_steam_library "${mount_point}" "${fs_type}" 0
 }
 
 do_retrigger_all()
@@ -392,12 +314,6 @@ do_retrigger_all()
 case "${ACTION}" in
     add)
         do_mount
-        ;;
-    remove)
-        do_unmount
-        ;;
-    retrigger)
-        do_retrigger
         ;;
     retrigger-all)
         do_retrigger_all

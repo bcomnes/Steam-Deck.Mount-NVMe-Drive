@@ -17,27 +17,19 @@ This project specifically targets **SteamOS 3.5+**:
 - Uses the `deck` user by default (UID/GID resolved dynamically via `id`, overridable via `MOUNT_USER`).
 - Relies on SteamOS's patched `udisks2` supporting the `as-user` mount option so drives mount under `/run/media/deck/` with `deck` access. On non-SteamOS distributions (such as Arch or Bazzite) whose `udisks2` does not support `as-user`, mounts may fail or fall back to `/run/media/root/`.
 
-## SteamOS 3.5+ Built-in Support
-
-SteamOS 3.5+ now includes native support for external drives with ext4 formatting. This script supplements that functionality by:
-
-- Adding support for additional NVMe drives (`nvme0n1-nvme9n1`, automatically skipping whichever drive holds the OS root)
-- Supporting additional filesystem types (NTFS, BTRFS, exFAT)
-- Working alongside Valve's system without conflicts
-
 ## How It Works
 
-This script supplements Valve's automount system located at `/usr/lib/hwsupport/steamos-automount.sh` by adding support for filesystem types and devices that Valve's system doesn't handle.
+This script supplements Valve's built-in automount system (`/usr/lib/hwsupport/steamos-automount.sh` on SteamOS 3.5–3.8; renamed to `holo-automount.sh` in SteamOS 3.9+) by adding support for devices and filesystems that Valve's system doesn't handle.
 
 **Valve's built-in system handles:**
 - External USB drives (`sd*` devices) with ext4 format
 - SD cards (`mmcblk*` devices) with ext4 format
 
 **This script adds support for:**
-- Additional NVMe drives (`nvme0n1-nvme9n1`, dynamically skipping the OS root drive since NVMe numbering can change across boots) - useful for external NVMe enclosures or additional internal drives
-- NTFS, BTRFS, and exFAT filesystem support on these drives
+- Additional NVMe drives (`nvme0n1-nvme9n1`, dynamically skipping whichever drive holds the OS root since NVMe numbering can change across boots) — useful for additional internal drives or external NVMe enclosures
+- `ext4`, `ntfs`, `btrfs`, and `exfat` filesystem support on these drives
 
-The script uses a udev rule at `/etc/udev/rules.d/100-steamos-automount-supplement.rules` that runs after Valve's built-in rules (`/usr/lib/udev/rules.d/99-steamos-automount.rules`) and only handles devices that Valve's system doesn't cover.
+The script installs a udev rule at `/etc/udev/rules.d/100-steamos-automount-supplement.rules` that runs after Valve's built-in rules (`/usr/lib/udev/rules.d/99-steamos-automount.rules` / `99-holo-automount.rules`) without overriding them.
 
 **System components:**
 - udev rule: `/etc/udev/rules.d/100-steamos-automount-supplement.rules`
@@ -75,6 +67,12 @@ sudo install -m 555 automount.sh /home/deck/.local/share/scawp/SDMED/automount.s
 sudo cp lib/100-steamos-automount-supplement.rules /etc/udev/rules.d/100-steamos-automount-supplement.rules
 sudo cp lib/external-drive-mount@.service /etc/systemd/system/external-drive-mount@.service
 sudo cp lib/external-drive-mount-retrigger.service /etc/systemd/system/external-drive-mount-retrigger.service
+sudo tee /etc/atomic-update.conf.d/external-drive-mount.conf > /dev/null <<EOF
+/etc/udev/rules.d/100-steamos-automount-supplement.rules
+/etc/systemd/system/external-drive-mount@.service
+/etc/systemd/system/external-drive-mount-retrigger.service
+/etc/systemd/system/graphical.target.wants/external-drive-mount-retrigger.service
+EOF
 sudo udevadm control --reload
 sudo systemctl daemon-reload
 sudo systemctl enable external-drive-mount-retrigger.service

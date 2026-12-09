@@ -83,6 +83,7 @@ function install_automount () {
 /etc/udev/rules.d/100-steamos-automount-supplement.rules
 /etc/systemd/system/external-drive-mount@.service
 /etc/systemd/system/external-drive-mount-retrigger.service
+/etc/systemd/system/graphical.target.wants/external-drive-mount-retrigger.service
 EOF
 
   echo "Reloading Services"

@@ -22,10 +22,7 @@ jobs:
           bash -n test/test_automount.sh
 
       - name: Run ShellCheck
-        run: |
-          shellcheck -S warning curl_install.sh curl_uninstall.sh test/test_automount.sh
-          # SC2155/SC2034 are pre-existing upstream warnings in automount.sh; fail on any new warnings or errors
-          shellcheck -S warning -e SC2155,SC2034 automount.sh
+        run: shellcheck -S warning automount.sh curl_install.sh curl_uninstall.sh test/test_automount.sh
 
       - name: Run baseline automount tests
         env:

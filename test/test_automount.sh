@@ -138,19 +138,14 @@ PASS=0
 FAIL=0
 SKIP=0
 
-# Detect Bash 4.4+ (for ${var@Q} in automount.sh) and GNU find (-lname).
+# Detect Bash 4.4+ (for ${var@Q} in automount.sh).
 HAS_BASH44=0
 if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
     HAS_BASH44=1
 fi
 
-HAS_GNU_FIND=0
-if find "${TMP_ROOT}" -maxdepth 0 -lname '' >/dev/null 2>&1; then
-    HAS_GNU_FIND=1
-fi
-
-if [[ "${REQUIRE_FULL_SUITE:-0}" == "1" ]] && (( HAS_BASH44 == 0 || HAS_GNU_FIND == 0 )); then
-    echo "FAIL: REQUIRE_FULL_SUITE=1 requires Bash 4.4+ and GNU find"
+if [[ "${REQUIRE_FULL_SUITE:-0}" == "1" ]] && (( HAS_BASH44 == 0 )); then
+    echo "FAIL: REQUIRE_FULL_SUITE=1 requires Bash 4.4+"
     exit 1
 fi
 
@@ -216,14 +211,8 @@ assert_eq "udev rule skips SteamOS OS PARTNAME labels" "0" "$?"
 grep -Eq '^KERNEL=="nvme\[0-9\]n1\|.*ENV\{ID_FS_USAGE\}=="filesystem", ACTION=="add"' "${REPO_ROOT}/lib/100-steamos-automount-supplement.rules"
 assert_eq "udev add rule matches nvme0-9 with ID_FS_USAGE=filesystem" "0" "$?"
 
-grep -Eq '^KERNEL=="nvme\[0-9\]n1\|.*ENV\{ID_FS_USAGE\}=="filesystem", ACTION=="remove"' "${REPO_ROOT}/lib/100-steamos-automount-supplement.rules"
-assert_eq "udev remove rule matches nvme0-9 with ID_FS_USAGE=filesystem" "0" "$?"
-
 grep -Fq 'ExecStart=/home/deck/.local/share/scawp/SDMED/automount.sh add %i' "${REPO_ROOT}/lib/external-drive-mount@.service"
 assert_eq "systemd unit ExecStart points to automount.sh add" "0" "$?"
-
-grep -Fq 'ExecStop=/home/deck/.local/share/scawp/SDMED/automount.sh remove %i' "${REPO_ROOT}/lib/external-drive-mount@.service"
-assert_eq "systemd unit ExecStop points to automount.sh remove" "0" "$?"
 
 grep -Fq 'ConditionPathExists=/run/nvme-automount-pending' "${REPO_ROOT}/lib/external-drive-mount-retrigger.service"
 assert_eq "retrigger unit gated on ConditionPathExists=/run/nvme-automount-pending" "0" "$?"
@@ -234,10 +223,17 @@ assert_eq "retrigger unit uses Type=simple" "0" "$?"
 grep -Fq 'ExecStart=/home/deck/.local/share/scawp/SDMED/automount.sh retrigger-all' "${REPO_ROOT}/lib/external-drive-mount-retrigger.service"
 assert_eq "retrigger unit runs automount.sh retrigger-all" "0" "$?"
 
+grep -Fq '/etc/systemd/system/graphical.target.wants/external-drive-mount-retrigger.service' "${REPO_ROOT}/curl_install.sh"
+assert_eq "curl_install.sh preserves retrigger enablement symlink across atomic updates" "0" "$?"
+
 echo "=== Argument validation ==="
 run_case
 assert_eq "no args exits 1" "1" "${LAST_RC}"
 assert_contains "no args prints usage" "Usage:" "${LAST_OUT}"
+
+run_case invalid nvme1n1p1
+assert_eq "invalid action exits 1" "1" "${LAST_RC}"
+assert_contains "invalid action prints usage" "Usage:" "${LAST_OUT}"
 
 echo "=== Root drive detection ==="
 run_case add nvme0n1p5
@@ -391,18 +387,6 @@ MOCK_FLOCK_RC="1" run_case add nvme1n1p1
 assert_eq "exits 1 when lock is already held" "1" "${LAST_RC}"
 assert_contains "logs active lock" "is active: ignoring action add" "${LAST_OUT}"
 assert_eq "does not call busctl when locked" "" "${LAST_LOG}"
-
-echo "=== Remove action ==="
-if (( HAS_GNU_FIND == 1 )); then
-    MNT_RM="${RUN_MEDIA}/deck/RemoveDrive"
-    mkdir -p "${MNT_RM}"
-    ln -s "${MNT_RM}" "${RUN_MEDIA}/RemoveDrive"
-    MOCK_FINDMNT_TARGET="${MNT_RM}" run_case remove nvme1n1p1
-    assert_eq "remove exits 0" "0" "${LAST_RC}"
-    assert_eq "removes symlink pointing to unmounted target" "false" "$( [[ -L "${RUN_MEDIA}/RemoveDrive" ]] && echo true || echo false )"
-else
-    skip_test "remove symlink cleanup (requires GNU find -lname)"
-fi
 
 echo "=== Summary: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped ==="
 (( FAIL == 0 ))
