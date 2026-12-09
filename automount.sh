@@ -133,7 +133,8 @@ do_mount()
     ID_FS_TYPE=$(jq -r '.fstype | select(type == "string")' <<< "$dev_json")
 
     # Global mount options
-    OPTS="rw,noatime"
+    OPTS="noatime"
+    local read_only=0
 
     # File system type specific mount options
     #if [[ ${ID_FS_TYPE} == "vfat" ]]; then
@@ -143,20 +144,33 @@ do_mount()
         case "${ID_FS_TYPE}" in
                 "ntfs")
           echo "FSType is NTFS"
+          OPTS+=",rw"
           #Extra Opts don't seem necessary anymore? add if required
-          #OPTS+=""
                     ;;
                 "exfat")
           echo "FSType is exFat"
+          OPTS+=",rw"
                     #OPTS+=",users,gid=100,umask=000,shortname=mixed,utf8=1,flush"
                     ;;
                 "btrfs")
           echo "FSType is btrfs"
+          OPTS+=",rw"
                     ;;
-        "ext4")
+                "ext4")
                     echo "FSType is ext4"
-          #exit 2
-          ;;
+                    # Mirror Valve's steamos-automount.sh: repair ext4 if needed, falling back
+                    # to read-only if fsck reports unrecoverable errors (ret != 0 and != 1).
+                    ret=0
+                    fsck.ext4 -y "${DEVICE}" || ret=$?
+                    if (( ret != 0 && ret != 1 )); then
+                        send_steam_url "system/devicemountresult" "${DEVBASE}/${FSCK_ERROR}"
+                        echo "Error running fsck on ${DEVICE} (status = $ret)"
+                        OPTS+=",ro"
+                        read_only=1
+                    else
+                        OPTS+=",rw"
+                    fi
+                    ;;
                 *)
                     echo "Error mounting ${DEVICE}: unsupported fstype: ${ID_FS_TYPE} - ${dev_json}"
                     # Note: Lock cleanup previously done here with rm "${MOUNT_LOCK}"
@@ -207,6 +221,14 @@ do_mount()
         exit 0
     fi
 
+    # Mirror Valve's steamos-automount.sh: ensure the target user can write to the root
+    # directory of freshly formatted ext4 drives (mkfs.ext4 defaults to root:root 0755).
+    if [[ ${ID_FS_TYPE} == "ext4" ]] && (( read_only == 0 )); then
+        if ! setpriv --clear-groups --reuid "${DECK_UID}" --regid "${DECK_GID}" test -w "${mount_point}"; then
+            chmod 777 "${mount_point}" || true
+        fi
+    fi
+
     # Create a symlink from /run/media to keep compatibility with apps
     # that use the older mount point (for SD cards only).
     case "${DEVBASE}" in
@@ -227,10 +249,14 @@ do_mount()
 
     if [ -f "${mount_point}/libraryfolder.vdf" ]; then
         send_steam_url "addlibraryfolder" "${mount_point}"
-    else
+    elif [ -d "${mount_point}/SteamLibrary" ]; then
+        send_steam_url "addlibraryfolder" "${mount_point}/SteamLibrary"
+    elif (( read_only == 0 )); then
         mkdir -p "${mount_point}/SteamLibrary"
         chown "${DECK_UID}:${DECK_GID}" "${mount_point}/SteamLibrary"
         send_steam_url "addlibraryfolder" "${mount_point}/SteamLibrary"
+    else
+        echo "Skipping SteamLibrary creation on read-only mount ${mount_point}"
     fi
 }
 
