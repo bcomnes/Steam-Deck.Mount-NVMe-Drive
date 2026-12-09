@@ -44,12 +44,20 @@ function uninstall_automount () {
     echo "udev rules file not found, skipping..."
   fi
 
-  echo "Removing systemd service..."
+  echo "Removing systemd services..."
   if [ -f "$service_install_dir/external-drive-mount@.service" ]; then
     sudo rm "$service_install_dir/external-drive-mount@.service"
     echo "Removed $service_install_dir/external-drive-mount@.service"
   else
     echo "systemd service file not found, skipping..."
+  fi
+
+  if [ -f "$service_install_dir/external-drive-mount-retrigger.service" ]; then
+    sudo systemctl disable external-drive-mount-retrigger.service || true
+    sudo rm "$service_install_dir/external-drive-mount-retrigger.service"
+    echo "Removed $service_install_dir/external-drive-mount-retrigger.service"
+  else
+    echo "systemd retrigger service file not found, skipping..."
   fi
 
   echo "Removing atomic update configuration..."

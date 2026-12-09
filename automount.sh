@@ -9,68 +9,76 @@ set -euo pipefail
 
 usage()
 {
-    echo "Usage: $0 {add|remove} device_name (e.g. sdb1)"
+    echo "Usage: $0 {add|remove|retrigger} device_name (e.g. nvme1n1p1) | $0 retrigger-all"
     exit 1
 }
 
-if [[ $# -ne 2 ]]; then
+if [[ $# -eq 1 && $1 == "retrigger-all" ]]; then
+    ACTION=$1
+    DEVBASE=""
+    DEVICE=""
+elif [[ $# -eq 2 ]]; then
+    ACTION=$1
+    DEVBASE=$2
+    DEVICE="/dev/${DEVBASE}"
+else
     usage
 fi
 
-ACTION=$1
-DEVBASE=$2
-DEVICE="/dev/${DEVBASE}"
+PENDING_FILE="/run/nvme-automount-pending"
 
-# Skip devices belonging to the OS root drive before acquiring any mount lock.
-# Linux enumerates NVMe controllers asynchronously across PCIe probing, so the OS
-# drive is not guaranteed to stay at nvme0n1 between boots on multi-NVMe systems.
-# Checking here (before MOUNT_LOCK) also avoids creating lock files for OS partitions.
+if [[ "${ACTION}" != "retrigger-all" ]]; then
+    # Skip devices belonging to the OS root drive before acquiring any mount lock.
+    # Linux enumerates NVMe controllers asynchronously across PCIe probing, so the OS
+    # drive is not guaranteed to stay at nvme0n1 between boots on multi-NVMe systems.
+    # Checking here (before MOUNT_LOCK) also avoids creating lock files for OS partitions.
 
-# -v (--nofsroot) strips btrfs subvolume suffixes (e.g. /dev/nvme0n1p4[/@] -> /dev/nvme0n1p4)
-# so lsblk receives a valid block device path.
-ROOT_SRC=$(findmnt -v -n -o SOURCE / || true)
-ROOT_DEVS=""
-if [[ -n "${ROOT_SRC}" ]]; then
-    # Walk the inverse block dependency tree (-s) in list format (-l, no tree art) to find
-    # the underlying physical disk(s). This handles plain partitions, whole-disk roots,
-    # stacked devices (LUKS/LVM), and multi-disk roots where PKNAME alone only walks one level.
-    ROOT_DEVS=$(lsblk -nlso NAME,TYPE -- "${ROOT_SRC}" 2>/dev/null | awk '$2 == "disk" {print $1}' || true)
-fi
+    # -v (--nofsroot) strips btrfs subvolume suffixes (e.g. /dev/nvme0n1p4[/@] -> /dev/nvme0n1p4)
+    # so lsblk receives a valid block device path.
+    ROOT_SRC=$(findmnt -v -n -o SOURCE / || true)
+    ROOT_DEVS=""
+    if [[ -n "${ROOT_SRC}" ]]; then
+        # Walk the inverse block dependency tree (-s) in list format (-l, no tree art) to find
+        # the underlying physical disk(s). This handles plain partitions, whole-disk roots,
+        # stacked devices (LUKS/LVM), and multi-disk roots where PKNAME alone only walks one level.
+        ROOT_DEVS=$(lsblk -nlso NAME,TYPE -- "${ROOT_SRC}" 2>/dev/null | awk '$2 == "disk" {print $1}' || true)
+    fi
 
-# Fail closed: if we cannot identify the OS disk, refuse to proceed rather than
-# risking mounting SteamOS A/B system partitions.
-if [[ -z "${ROOT_DEVS}" ]]; then
-    echo "Error: could not determine root drive (source: '${ROOT_SRC}'); refusing to process ${DEVBASE}"
-    exit 1
-fi
+    # Fail closed: if we cannot identify the OS disk, refuse to proceed rather than
+    # risking mounting SteamOS A/B system partitions.
+    if [[ -z "${ROOT_DEVS}" ]]; then
+        echo "Error: could not determine root drive (source: '${ROOT_SRC}'); refusing to process ${DEVBASE}"
+        exit 1
+    fi
 
-# Derive the parent NVMe disk name via string stripping (e.g. nvme1n1p3 -> nvme1n1)
-# rather than querying /dev/${DEVBASE}, so this still works on 'remove' events after
-# the device node is gone. Use whole-line exact matching (-Fxq) to support multi-disk
-# roots without partial-name matches.
-DEV_DISK="${DEVBASE%%p[0-9]*}"
-if grep -Fxq "${DEV_DISK}" <<< "${ROOT_DEVS}"; then
-    echo "Skipping ${DEVBASE}: device is on root drive (${DEV_DISK})"
-    exit 0
-fi
+    # Derive the parent NVMe disk name via string stripping (e.g. nvme1n1p3 -> nvme1n1)
+    # rather than querying /dev/${DEVBASE}, so this still works on 'remove' events after
+    # the device node is gone. Use whole-line exact matching (-Fxq) to support multi-disk
+    # roots without partial-name matches.
+    DEV_DISK="${DEVBASE%%p[0-9]*}"
+    if grep -Fxq "${DEV_DISK}" <<< "${ROOT_DEVS}"; then
+        echo "Skipping ${DEVBASE}: device is on root drive (${DEV_DISK})"
+        exit 0
+    fi
 
-# Shared between this, Valve's block-device-event.sh, and steamos-format-device so we
-# don't double-trigger or automount while formatting (or vice-versa).
-# Wait briefly (-w 10) rather than failing immediately (-n) so that on SteamOS versions
-# where Valve's 99-holo-automount.rules also matches nvme* (ext4 only), we wait for Valve
-# to release the lock before handling ntfs/btrfs/exfat (or seeing ext4 is already mounted).
-# Note: intentionally do NOT unlink MOUNT_LOCK on exit (matching Valve's common-functions),
-# because removing an active flock file can break mutual exclusion across concurrent callers;
-# /var/run is tmpfs and cleared on reboot.
-MOUNT_LOCK="/var/run/jupiter-automount-${DEVBASE//\//_}.lock"
+    # Shared between this, Valve's block-device-event.sh, and steamos-format-device so we
+    # don't double-trigger or automount while formatting (or vice-versa).
+    # Wait briefly (-w 10) rather than failing immediately (-n) so that on SteamOS versions
+    # where Valve's 99-holo-automount.rules also matches nvme* (ext4 only), we wait for Valve
+    # to release the lock before handling ntfs/btrfs/exfat (or seeing ext4 is already mounted).
+    # Note: intentionally do NOT unlink MOUNT_LOCK on exit (matching Valve's common-functions),
+    # because removing an active flock file can break mutual exclusion across concurrent callers;
+    # /var/run is tmpfs and cleared on reboot.
+    MOUNT_LOCK="/var/run/jupiter-automount-${DEVBASE//\//_}.lock"
 
-# Obtain lock
-exec 9<>"$MOUNT_LOCK"
-if ! flock -w 10 9; then
-    echo "$MOUNT_LOCK is active: ignoring action $ACTION"
-    # Do not return a success exit code: it could end up putting the service in 'started' state without doing the mount
-    # work (further start commands will be ignored after that)
-    exit 1
+    # Obtain lock
+    exec 9<>"$MOUNT_LOCK"
+    if ! flock -w 10 9; then
+        echo "$MOUNT_LOCK is active: ignoring action $ACTION"
+        # Do not return a success exit code: it could end up putting the service in 'started' state without doing the mount
+        # work (further start commands will be ignored after that)
+        exit 1
+    fi
 fi
 
 # Target SteamOS user (defaults to 'deck', matching valve/steamos-automount.sh).
@@ -109,6 +117,68 @@ send_steam_url()
 urlencode()
 {
     [ -z "$1" ] || echo -n "$@" | hexdump -v -e '/1 "%02x"' | sed 's/\(..\)/%\1/g'
+}
+
+is_library_registered()
+{
+    local lib_path="$1"
+    local candidate
+    for candidate in \
+        "/home/${MOUNT_USER}/.steam/root/steamapps/libraryfolders.vdf" \
+        "/home/${MOUNT_USER}/.local/share/Steam/steamapps/libraryfolders.vdf"; do
+        if [[ -f "${candidate}" ]] && grep -Fq "\"${lib_path}\"" "${candidate}"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+queue_pending_library()
+{
+    local lib_path="$1"
+    # If Steam already knows about this library from a prior boot, leave PENDING_FILE
+    # untouched so external-drive-mount-retrigger.service is skipped by ConditionPathExists.
+    if is_library_registered "${lib_path}"; then
+        return 0
+    fi
+    (
+        flock 8
+        if [[ ! -f "${PENDING_FILE}" ]] || ! grep -Fxq "${lib_path}" "${PENDING_FILE}"; then
+            printf '%s\n' "${lib_path}" >> "${PENDING_FILE}"
+        fi
+    ) 8>"${PENDING_FILE}.lock"
+    echo "Queued ${lib_path} for Steam library registration once Steam starts"
+}
+
+register_steam_library()
+{
+    local mount_point="$1"
+    local fs_type="$2"
+    local create_if_missing="${3:-0}"
+    local lib_path=""
+
+    if [[ "${fs_type}" == "exfat" ]]; then
+        echo "exFat does not support symlinks, skipping Steam library registration for ${mount_point}"
+        return 0
+    fi
+
+    if [ -f "${mount_point}/libraryfolder.vdf" ]; then
+        lib_path="${mount_point}"
+    elif [ -d "${mount_point}/SteamLibrary" ]; then
+        lib_path="${mount_point}/SteamLibrary"
+    elif [[ "${create_if_missing}" == "1" ]]; then
+        mkdir -p "${mount_point}/SteamLibrary"
+        chown "${DECK_UID}:${DECK_GID}" "${mount_point}/SteamLibrary"
+        lib_path="${mount_point}/SteamLibrary"
+    else
+        return 0
+    fi
+
+    if pgrep -x "steam" > /dev/null; then
+        send_steam_url "addlibraryfolder" "${lib_path}"
+    else
+        queue_pending_library "${lib_path}"
+    fi
 }
 
 do_mount()
@@ -247,16 +317,11 @@ do_mount()
 
     echo "**** Mounted ${DEVICE} at ${mount_point} ****"
 
-    if [ -f "${mount_point}/libraryfolder.vdf" ]; then
-        send_steam_url "addlibraryfolder" "${mount_point}"
-    elif [ -d "${mount_point}/SteamLibrary" ]; then
-        send_steam_url "addlibraryfolder" "${mount_point}/SteamLibrary"
-    elif (( read_only == 0 )); then
-        mkdir -p "${mount_point}/SteamLibrary"
-        chown "${DECK_UID}:${DECK_GID}" "${mount_point}/SteamLibrary"
-        send_steam_url "addlibraryfolder" "${mount_point}/SteamLibrary"
+    if (( read_only == 0 )); then
+        register_steam_library "${mount_point}" "${ID_FS_TYPE}" 1
     else
         echo "Skipping SteamLibrary creation on read-only mount ${mount_point}"
+        register_steam_library "${mount_point}" "${ID_FS_TYPE}" 0
     fi
 }
 
@@ -274,15 +339,54 @@ do_unmount()
 
 do_retrigger()
 {
-    local mount_point=$(findmnt -fno TARGET "${DEVICE}" || true)
+    local mount_point
+    local fs_type
+    mount_point=$(findmnt -fno TARGET "${DEVICE}" || true)
     [[ -n $mount_point ]] || return 0
+    fs_type=$(findmnt -fno FSTYPE "${DEVICE}" || true)
 
     # In retrigger mode, we want to wait a bit for steam as the common pattern is starting in parallel with a retrigger
     wait_steam 10
+    if ! pgrep -x "steam" > /dev/null; then
+        echo "Steam did not start in time; skipping library retrigger for ${DEVICE}"
+        return 0
+    fi
     # This is a truly gnarly way to ensure steam is ready for commands.
     # TODO literally anything else
     sleep 6
-    send_steam_url "addlibraryfolder" "${mount_point}"
+    register_steam_library "${mount_point}" "${fs_type}" 0
+}
+
+do_retrigger_all()
+{
+    [[ -s "${PENDING_FILE}" ]] || return 0
+
+    # At least one newly mounted NVMe library was queued during early boot before Steam started.
+    wait_steam 60
+    if ! pgrep -x "steam" > /dev/null; then
+        echo "Steam is not running after waiting; skipping NVMe library retrigger"
+        return 0
+    fi
+    sleep 6
+
+    local -a pending_libs=()
+    local line
+    while IFS= read -r line; do
+        [[ -n "${line}" ]] && pending_libs+=("${line}")
+    done < <(
+        (
+            flock 8
+            if [[ -f "${PENDING_FILE}" ]]; then
+                cat "${PENDING_FILE}"
+                rm -f "${PENDING_FILE}"
+            fi
+        ) 8>"${PENDING_FILE}.lock"
+    )
+
+    local lib_path
+    for lib_path in "${pending_libs[@]}"; do
+        send_steam_url "addlibraryfolder" "${lib_path}"
+    done
 }
 
 case "${ACTION}" in
@@ -294,6 +398,9 @@ case "${ACTION}" in
         ;;
     retrigger)
         do_retrigger
+        ;;
+    retrigger-all)
+        do_retrigger_all
         ;;
     *)
         usage
