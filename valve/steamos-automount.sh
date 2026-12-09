@@ -1,5 +1,23 @@
 #!/bin/bash
 
+# Vendored reference copy of Valve's /usr/lib/hwsupport/steamos-automount.sh
+# (captured from a SteamOS 3.5+ install on 2025-07-26 in commit 67cf06e2c646cb42ec2ec6923805a999e8a86b85).
+#
+# Where to check for upstream SteamOS updates (package: jupiter-hw-support):
+# - Official SteamOS source tarballs: https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/
+# - Community GitHub mirror (browse tags): https://github.com/Jovian-Experiments/jupiter-hw-support/tags
+# - Community GitLab mirror: https://gitlab.com/evlaV/jupiter-hw-support
+#
+# Latest verified upstream snapshots:
+# - SteamOS 3.9 tag: jupiter-3.9-20261028.1 (SHA: c198c59)
+#   - Renamed to: https://github.com/Jovian-Experiments/jupiter-hw-support/blob/jupiter-3.9-20261028.1/usr/lib/hwsupport/holo-automount.sh
+# - SteamOS main/next tag: jupiter-20261028.1 (SHA: 98440ed32c85b6fd38eb4a0ce84bd335393ec5a4)
+#   - Script: https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/hwsupport/holo-automount.sh
+#     (body matches this file as of jupiter-20261028.1; invoked by block-device-event.sh)
+#   - Companion scripts:
+#     - https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/hwsupport/block-device-event.sh
+#     - https://github.com/Jovian-Experiments/jupiter-hw-support/blob/98440ed32c85b6fd38eb4a0ce84bd335393ec5a4/usr/lib/hwsupport/common-functions
+
 set -euo pipefail
 
 . /usr/lib/hwsupport/common-functions
