@@ -13,13 +13,16 @@ trap 'rm -rf "${TMP_ROOT}"' EXIT
 MOCK_BIN="${TMP_ROOT}/bin"
 VAR_RUN="${TMP_ROOT}/var_run"
 RUN_MEDIA="${TMP_ROOT}/run_media"
+FAKE_HOME="${TMP_ROOT}/home"
 STATE_DIR="${TMP_ROOT}/state"
-mkdir -p "${MOCK_BIN}" "${VAR_RUN}" "${RUN_MEDIA}/deck" "${STATE_DIR}"
+mkdir -p "${MOCK_BIN}" "${VAR_RUN}" "${RUN_MEDIA}/deck" "${FAKE_HOME}/deck/.steam/root/steamapps" "${STATE_DIR}"
 
-# Build a testable copy of automount.sh with /var/run and /run/media redirected into TMP_ROOT.
+# Build a testable copy of automount.sh with /var/run, /run/media, /run/nvme-automount-pending, and /home redirected into TMP_ROOT.
 TEST_SCRIPT="${TMP_ROOT}/automount.sh"
 sed \
     -e "s|/var/run/jupiter-automount-|${VAR_RUN}/jupiter-automount-|g" \
+    -e "s|/run/nvme-automount-pending|${VAR_RUN}/nvme-automount-pending|g" \
+    -e "s|\"/home/|\"${FAKE_HOME}/|g" \
     -e "s|find /run/media|find ${RUN_MEDIA}|g" \
     -e "s|\"/run/media/|\"${RUN_MEDIA}/|g" \
     "${REPO_ROOT}/automount.sh" > "${TEST_SCRIPT}"
@@ -124,6 +127,11 @@ cat > "${MOCK_BIN}/chmod" <<'EOF'
 printf 'chmod %s\n' "$*" >> "${MOCK_LOG_FILE}"
 exit 0
 EOF
+
+cat > "${MOCK_BIN}/sleep" <<'EOF'
+#!/bin/bash
+exit 0
+EOF
 chmod +x "${MOCK_BIN}/"*
 
 PASS=0
@@ -217,6 +225,15 @@ assert_eq "systemd unit ExecStart points to automount.sh add" "0" "$?"
 grep -Fq 'ExecStop=/home/deck/.local/share/scawp/SDMED/automount.sh remove %i' "${REPO_ROOT}/lib/external-drive-mount@.service"
 assert_eq "systemd unit ExecStop points to automount.sh remove" "0" "$?"
 
+grep -Fq 'ConditionPathExists=/run/nvme-automount-pending' "${REPO_ROOT}/lib/external-drive-mount-retrigger.service"
+assert_eq "retrigger unit gated on ConditionPathExists=/run/nvme-automount-pending" "0" "$?"
+
+grep -Fq 'Type=simple' "${REPO_ROOT}/lib/external-drive-mount-retrigger.service"
+assert_eq "retrigger unit uses Type=simple" "0" "$?"
+
+grep -Fq 'ExecStart=/home/deck/.local/share/scawp/SDMED/automount.sh retrigger-all' "${REPO_ROOT}/lib/external-drive-mount-retrigger.service"
+assert_eq "retrigger unit runs automount.sh retrigger-all" "0" "$?"
+
 echo "=== Argument validation ==="
 run_case
 assert_eq "no args exits 1" "1" "${LAST_RC}"
@@ -252,6 +269,7 @@ MOCK_PGREP_RC="1" MOCK_ROOT_SRC="/dev/nvme0n10p4" MOCK_ROOT_LSBLK=$'nvme0n10p4 p
     run_case add nvme0n1p1
 assert_eq "does not falsely skip nvme0n1 when root is nvme0n10" "0" "${LAST_RC}"
 assert_contains "mounts nvme0n1p1 when root is nvme0n10" "org.freedesktop.UDisks2.Filesystem Mount" "${LAST_LOG}"
+rm -f "${VAR_RUN}/nvme-automount-pending" "${VAR_RUN}/nvme-automount-pending.lock"
 
 echo "=== Filesystem handling ==="
 MOCK_FS_TYPE="vfat" run_case add nvme1n1p1
@@ -276,7 +294,7 @@ if (( HAS_BASH44 == 1 )); then
 else
     MOCK_PGREP_RC="1" MOCK_FS_TYPE="ext4" MOCK_MOUNT_POINT="${MNT_EXT4}" run_case add nvme1n1p1
     assert_eq "mounts ext4 with root libraryfolder.vdf (steam not running)" "0" "${LAST_RC}"
-    assert_contains "logs Steam URL attempt for root libraryfolder.vdf" "steam://addlibraryfolder/${MNT_EXT4}" "${LAST_OUT}"
+    assert_contains "queues root libraryfolder.vdf when steam not running" "Queued ${MNT_EXT4} for Steam library registration" "${LAST_OUT}"
     skip_test "systemd-run addlibraryfolder assertion (requires Bash 4.4+)"
 fi
 
@@ -293,7 +311,7 @@ else
     assert_eq "mounts ntfs without libraryfolder.vdf" "0" "${LAST_RC}"
     assert_eq "creates SteamLibrary directory" "true" "$( [[ -d "${MNT_NTFS}/SteamLibrary" ]] && echo true || echo false )"
     assert_contains "chowns SteamLibrary to 1000:1000" "chown 1000:1000 ${MNT_NTFS}/SteamLibrary" "${LAST_LOG}"
-    assert_contains "logs Steam URL attempt for SteamLibrary" "steam://addlibraryfolder/${MNT_NTFS}/SteamLibrary" "${LAST_OUT}"
+    assert_contains "queues SteamLibrary when steam not running" "Queued ${MNT_NTFS}/SteamLibrary for Steam library registration" "${LAST_OUT}"
 fi
 
 echo "=== ext4 fsck & root permissions ==="
@@ -325,15 +343,40 @@ if (( HAS_BASH44 == 1 )); then
 else
     MOCK_PGREP_RC="1" MOCK_FS_TYPE="btrfs" MOCK_MOUNT_POINT="${MNT_BTRFS}" run_case add nvme1n1p3
     assert_eq "mounts btrfs without libraryfolder.vdf" "0" "${LAST_RC}"
-    assert_contains "logs btrfs SteamLibrary URL attempt" "steam://addlibraryfolder/${MNT_BTRFS}/SteamLibrary" "${LAST_OUT}"
+    assert_contains "queues btrfs SteamLibrary when steam not running" "Queued ${MNT_BTRFS}/SteamLibrary for Steam library registration" "${LAST_OUT}"
 fi
+
+echo "=== Boot retrigger pending queue ==="
+rm -f "${VAR_RUN}/nvme-automount-pending" "${VAR_RUN}/nvme-automount-pending.lock"
+MNT_KNOWN="${RUN_MEDIA}/deck/AlreadyRegistered"
+mkdir -p "${MNT_KNOWN}/SteamLibrary"
+printf '"path"\t\t"%s/SteamLibrary"\n' "${MNT_KNOWN}" > "${FAKE_HOME}/deck/.steam/root/steamapps/libraryfolders.vdf"
+MOCK_PGREP_RC="1" MOCK_FS_TYPE="ext4" MOCK_MOUNT_POINT="${MNT_KNOWN}" run_case add nvme1n1p4
+assert_eq "mounts already-registered drive when steam not running" "0" "${LAST_RC}"
+assert_eq "does not create pending file for already-registered library" "false" "$( [[ -f "${VAR_RUN}/nvme-automount-pending" ]] && echo true || echo false )"
+
+MNT_NEW="${RUN_MEDIA}/deck/NewDrive"
+mkdir -p "${MNT_NEW}"
+MOCK_PGREP_RC="1" MOCK_FS_TYPE="ext4" MOCK_MOUNT_POINT="${MNT_NEW}" run_case add nvme1n1p5
+assert_eq "mounts unregistered drive when steam not running" "0" "${LAST_RC}"
+assert_eq "creates pending file for unregistered library" "true" "$( [[ -f "${VAR_RUN}/nvme-automount-pending" ]] && echo true || echo false )"
+assert_contains "pending file contains new SteamLibrary path" "${MNT_NEW}/SteamLibrary" "$(cat "${VAR_RUN}/nvme-automount-pending")"
+
+if (( HAS_BASH44 == 1 )); then
+    MOCK_PGREP_RC="0" run_case retrigger-all
+    assert_eq "retrigger-all exits 0" "0" "${LAST_RC}"
+    assert_contains "retrigger-all registers queued library in Steam" "Sent URL to steam: steam://addlibraryfolder/${MNT_NEW}/SteamLibrary" "${LAST_OUT}"
+    assert_eq "retrigger-all clears pending file after draining" "false" "$( [[ -f "${VAR_RUN}/nvme-automount-pending" ]] && echo true || echo false )"
+else
+    skip_test "retrigger-all steam URL delivery (requires Bash 4.4+)"
+fi
+rm -f "${VAR_RUN}/nvme-automount-pending" "${VAR_RUN}/nvme-automount-pending.lock"
 
 echo "=== Already-mounted & error/lock handling ==="
 MOCK_FINDMNT_TARGET="/run/media/deck/ExistingMount" run_case add nvme1n1p1
 assert_eq "exits 0 when device is already mounted" "0" "${LAST_RC}"
 assert_contains "logs already mounted skip" "already mounted at /run/media/deck/ExistingMount" "${LAST_OUT}"
 assert_eq "does not invoke busctl when already mounted" "" "${LAST_LOG}"
-
 if (( HAS_BASH44 == 1 )); then
     MOCK_FS_TYPE="ext4" MOCK_BUSCTL_RC="1" run_case add nvme1n1p1
     assert_eq "exits 1 when busctl Mount fails" "1" "${LAST_RC}"
