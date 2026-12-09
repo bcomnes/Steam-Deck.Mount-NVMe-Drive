@@ -11,6 +11,12 @@ NTFS & BTRFS partitions containing a SteamLibrary at root level or in a folder n
 This project is a derivative of the original [Steam-Deck.Mount-External-Drive](https://github.com/scawp/Steam-Deck.Mount-External-Drive) by scawp, modified to work as a supplement to Valve's built-in automount system rather than replacing it and focusing on internal nVME drives only.
 This intended use of this was for a SteamMachine build: [bret.io/blog/2025/you-can-just-build-a-steam-machine/](https://bret.io/blog/2025/you-can-just-build-a-steam-machine/)
 
+## Requirements & Compatibility
+
+This project specifically targets **SteamOS 3.5+**:
+- Uses the `deck` user by default (UID/GID resolved dynamically via `id`, overridable via `MOUNT_USER`).
+- Relies on SteamOS's patched `udisks2` supporting the `as-user` mount option so drives mount under `/run/media/deck/` with `deck` access. On non-SteamOS distributions (such as Arch or Bazzite) whose `udisks2` does not support `as-user`, mounts may fail or fall back to `/run/media/root/`.
+
 ## SteamOS 3.5+ Built-in Support
 
 SteamOS 3.5+ now includes native support for external drives with ext4 formatting. This script supplements that functionality by:
