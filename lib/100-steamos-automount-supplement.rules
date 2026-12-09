@@ -27,8 +27,14 @@
 # Match all NVMe drives (nvme0n1-nvme9n1) and let automount.sh skip whichever disk holds `/`.
 # Linux assigns NVMe controller indices asynchronously at boot, so the OS drive is not
 # guaranteed to be nvme0n1 on multi-NVMe systems.
-# Require ENV{ID_FS_USAGE}=="filesystem" (matching Valve's 99-steamos-automount.rules) so
-# partitioned whole-disk nodes and non-filesystem partitions (swap, MSR, RAID/LVM) don't
-# spawn unnecessary systemd units, while still supporting full-disk formatted drives.
+# Require ENV{ID_FS_USAGE}=="filesystem" (matching Valve's 99-steamos-automount.rules /
+# 99-holo-automount.rules) so partitioned whole-disk nodes and non-filesystem partitions
+# don't spawn unnecessary systemd units, while still supporting full-disk formatted drives.
+# Also skip SteamOS OS partition labels upfront (matching Valve's 99-holo-automount.rules
+# in SteamOS main); automount.sh retains its dynamic root-disk check as defense-in-depth.
+ENV{PARTNAME}=="esp|efi-*|rootfs-*|var-*|home", GOTO="steamos_automount_supplement_end"
+
 KERNEL=="nvme[0-9]n1|nvme[0-9]n1p[0-9]|nvme[0-9]n1p[0-9][0-9]", ENV{ID_FS_USAGE}=="filesystem", ACTION=="add", RUN+="/bin/systemctl start --no-block external-drive-mount@%k.service"
 KERNEL=="nvme[0-9]n1|nvme[0-9]n1p[0-9]|nvme[0-9]n1p[0-9][0-9]", ENV{ID_FS_USAGE}=="filesystem", ACTION=="remove", RUN+="/bin/systemctl stop --no-block external-drive-mount@%k.service"
+
+LABEL="steamos_automount_supplement_end"
