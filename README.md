@@ -2,7 +2,7 @@
 
 A supplemental automount script for SteamOS that adds support for additional NVMe drives.
 
-This script **supplements** Valve's built-in automount functionality by adding support for additional NVMe drives (nvme1n1-nvme9n1) that aren't handled by the default system. It's designed to work alongside Valve's existing automount system without interfering with it.
+This script **supplements** Valve's built-in automount functionality by adding support for additional NVMe drives (matching `nvme0n1-nvme9n1` while dynamically detecting and skipping the OS root drive) that aren't handled by the default system. It's designed to work alongside Valve's existing automount system without interfering with it.
 
 NTFS & BTRFS partitions containing a SteamLibrary at root level or in a folder named `SteamLibrary` will automatically be added to Steam. exFAT drives will be mounted for use with other launchers or for media/ROMs but cannot be used as Steam libraries.
 
@@ -15,7 +15,7 @@ This intended use of this was for a SteamMachine build: [bret.io/blog/2025/you-c
 
 SteamOS 3.5+ now includes native support for external drives with ext4 formatting. This script supplements that functionality by:
 
-- Adding support for additional NVMe drives (nvme1n1-nvme9n1)
+- Adding support for additional NVMe drives (`nvme0n1-nvme9n1`, automatically skipping whichever drive holds the OS root)
 - Supporting additional filesystem types (NTFS, BTRFS, exFAT)
 - Working alongside Valve's system without conflicts
 
@@ -28,7 +28,7 @@ This script supplements Valve's automount system located at `/usr/lib/hwsupport/
 - SD cards (`mmcblk*` devices) with ext4 format
 
 **This script adds support for:**
-- Additional NVMe drives (`nvme1n1-nvme9n1`) - useful for external NVMe enclosures or additional internal drives
+- Additional NVMe drives (`nvme0n1-nvme9n1`, dynamically skipping the OS root drive since NVMe numbering can change across boots) - useful for external NVMe enclosures or additional internal drives
 - NTFS, BTRFS, and exFAT filesystem support on these drives
 
 The script uses a udev rule at `/etc/udev/rules.d/100-steamos-automount-supplement.rules` that runs after Valve's built-in rules (`/usr/lib/udev/rules.d/99-steamos-automount.rules`) and only handles devices that Valve's system doesn't cover.
