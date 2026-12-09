@@ -24,11 +24,19 @@ DEVICE="/dev/${DEVBASE}"
 # Skip devices that belong to the root drive (the OS drive).
 # NVMe device numbering can change between boots, so we detect the root drive dynamically
 # rather than assuming nvme0 is always the OS drive.
-ROOT_DEV=$(lsblk -ndo PKNAME "$(findmnt -n -o SOURCE /)")
+ROOT_SRC=$(findmnt -v -n -o SOURCE / || true)
+ROOT_DEVS=""
+if [[ -n "${ROOT_SRC}" ]]; then
+    ROOT_DEVS=$(lsblk -nlso NAME,TYPE -- "${ROOT_SRC}" 2>/dev/null | awk '$2 == "disk" {print $1}' || true)
+fi
+if [[ -z "${ROOT_DEVS}" ]]; then
+    echo "Error: could not determine root drive (source: '${ROOT_SRC}'); refusing to process ${DEVBASE}"
+    exit 1
+fi
 # Extract the NVMe controller+namespace prefix (e.g. nvme1n1p3 -> nvme1n1)
 DEV_DISK="${DEVBASE%%p[0-9]*}"
-if [[ "${DEV_DISK}" == "${ROOT_DEV}" ]]; then
-    echo "Skipping ${DEVBASE}: device is on root drive (${ROOT_DEV})"
+if grep -Fxq "${DEV_DISK}" <<< "${ROOT_DEVS}"; then
+    echo "Skipping ${DEVBASE}: device is on root drive (${DEV_DISK})"
     exit 0
 fi
 
